@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>表皮测量器 · 可反复拼装试块的剖视计量台</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 32 32" width="28" height="28">
+          <path d="M16 3 L28 9.5 V22.5 L16 29 L4 22.5 V9.5 Z" fill="none" stroke="#5eead4" stroke-width="2"/>
+          <path d="M16 3 V16 M16 16 L28 9.5 M16 16 L4 9.5 M16 16 V29" fill="none" stroke="#5eead4" stroke-width="1.4" opacity="0.7"/>
+        </svg>
+      </span>
+      <div>
+        <h1>表皮测量器</h1>
+        <p class="subtitle">可反复拼装 · 相交并集去重 · 剖视图点选可触外皮并读出面积</p>
+      </div>
+    </div>
+    <div class="topbar-status">
+      <span id="engineBadge" class="badge badge-ok">原生外露面计量</span>
+      <span id="saveState" class="save-state">已自动保存到本机</span>
+    </div>
+  </header>
+
+  <main class="layout">
+    <!-- 左栏：小样库 + 拼装序列 -->
+    <aside class="panel panel-left" aria-label="拼装控制">
+      <section class="card">
+        <div class="card-head">
+          <h2>六个手算小样</h2>
+          <div class="scale-picker" role="group" aria-label="放大倍数">
+            <span class="scale-label">放大</span>
+            <button type="button" data-scale="1" class="seg-btn is-active">×1</button>
+            <button type="button" data-scale="2" class="seg-btn">×2</button>
+            <button type="button" data-scale="3" class="seg-btn">×3</button>
+            <button type="button" data-scale="4" class="seg-btn">×4</button>
+          </div>
+        </div>
+        <p class="hint">载入会替换当前序列；追加会把小样（按所选倍数放大）拼到序列末尾。重复坐标只占一个实格。</p>
+        <ul id="sampleList" class="sample-list"></ul>
+        <div class="verify-block">
+          <button type="button" id="runVerifyBtn" class="btn btn-ghost btn-block">重新核对六个小样（含放大件）</button>
+          <div id="sampleChecks" class="sample-checks" aria-live="polite"></div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>拼装序列 <span id="blockCountTag" class="count-tag">0 块</span></h2>
+          <div class="row-actions">
+            <button type="button" id="reverseBtn" class="btn btn-mini" title="把序列倒序排列，计量结果不变">倒序</button>
+            <button type="button" id="clearBtn" class="btn btn-mini btn-danger-ghost">清空</button>
+          </div>
+        </div>
+
+        <form id="addBlockForm" class="add-form">
+          <div class="form-grid">
+            <label>X<input type="number" name="x" value="0" step="1" required /></label>
+            <label>Y<input type="number" name="y" value="0" step="1" required /></label>
+            <label>Z<input type="number" name="z" value="0" step="1" required /></label>
+            <label>长 SX<input type="number" name="sx" value="2" min="1" step="1" required /></label>
+            <label>宽 SY<input type="number" name="sy" value="2" min="1" step="1" required /></label>
+            <label>高 SZ<input type="number" name="sz" value="2" min="1" step="1" required /></label>
+          </div>
+          <button type="submit" class="btn btn-primary btn-block">增添试块到序列末尾</button>
+        </form>
+
+        <ul id="blockList" class="block-list"></ul>
+        <p class="hint">可上移/下移重新排列、复制重复载入、删除；顺序与重复均不影响计量。</p>
+      </section>
+    </aside>
+
+    <!-- 中栏：剖视台 -->
+    <section class="bench card" aria-label="剖视台">
+      <div class="bench-toolbar">
+        <div class="axis-picker" role="group" aria-label="剖切轴">
+          <span class="toolbar-label">剖切轴</span>
+          <button type="button" data-axis="x" class="seg-btn">X 向</button>
+          <button type="button" data-axis="y" class="seg-btn">Y 向</button>
+          <button type="button" data-axis="z" class="seg-btn is-active">Z 向</button>
+        </div>
+        <div class="layer-picker">
+          <span class="toolbar-label">层位 <strong id="layerLabel">Z = 1</strong></span>
+          <input type="range" id="layerSlider" min="0" max="2" value="1" step="1" aria-label="剖切层位" />
+          <input type="number" id="layerNumber" class="layer-number" value="1" step="1" aria-label="层位数值" />
+        </div>
+        <div class="cellsize-picker">
+          <span class="toolbar-label">格边长</span>
+          <input type="number" id="cellSizeInput" value="1" min="0.01" step="0.5" class="cellsize-input" aria-label="每个单位格的物理边长" />
+          <span class="unit">单位</span>
+        </div>
+      </div>
+
+      <div class="canvas-wrap" id="canvasWrap">
+        <svg id="sectionSvg" role="img" aria-label="剖视图：绿色为可达外壁边，琥珀色虚线为封闭孔壁边，圆点为轴向外露盖面"></svg>
+        <div id="faceCard" class="face-card hidden" aria-live="polite"></div>
+        <div id="canvasEmpty" class="canvas-empty hidden">当前序列为空，请先增添或载入小样。</div>
+      </div>
+
+      <div class="legend">
+        <span class="legend-item"><i class="swatch sw-outer"></i>可触外皮（与外部连通）</span>
+        <span class="legend-item"><i class="swatch sw-cavity"></i>封闭孔壁（不可达空腔）</span>
+        <span class="legend-item"><i class="swatch sw-cell"></i>剖切实格</span>
+        <span class="legend-item"><i class="swatch sw-cap"></i>轴向盖面（点击圆点）</span>
+        <span class="legend-tip">点击边界线段或圆点读取该面面积；右侧面清单可定位每一个面。</span>
+      </div>
+    </section>
+
+    <!-- 右栏：计量读数 + 本层面清单 -->
+    <aside class="panel panel-right" aria-label="计量读数">
+      <section class="card readout-card">
+        <div class="card-head"><h2>表皮计量</h2><span id="measureMs" class="ms-tag"></span></div>
+        <div class="total-area">
+          <span class="total-value" id="totalArea">0</span>
+          <span class="total-unit" id="totalUnit">平方单位</span>
+        </div>
+        <div class="metric-row metric-outer">
+          <div class="metric-name"><i class="dot dot-outer"></i>可触外皮总面积</div>
+          <div class="metric-values"><strong id="outerArea">0</strong><span id="outerFaces">0 面</span></div>
+        </div>
+        <div class="metric-row metric-cavity">
+          <div class="metric-name"><i class="dot dot-cavity"></i>封闭孔壁总面积</div>
+          <div class="metric-values"><strong id="cavityArea">0</strong><span id="cavityFaces">0 面</span></div>
+        </div>
+        <div class="metric-row">
+          <div class="metric-name">外露面总数</div>
+          <div class="metric-values"><strong id="totalFaces">0</strong><span>个单位面</span></div>
+        </div>
+        <div class="metric-row">
+          <div class="metric-name">唯一实格（重叠去重）</div>
+          <div class="metric-values"><strong id="uniqueCells">0</strong><span id="summedCells">拼装合计 0 格</span></div>
+        </div>
+        <div class="metric-row">
+          <div class="metric-name">拼装试块</div>
+          <div class="metric-values"><strong id="blockCount">0</strong><span>块</span></div>
+        </div>
+        <p class="readout-note">可达性由外部空格泛洪判定：泛洪到的空邻面记为可触外皮；被实格封闭、泛洪不到的孔腔壁单独计数。</p>
+      </section>
+
+      <section class="card face-list-card">
+        <div class="card-head">
+          <h2>本层可查面 <span id="layerFaceCount" class="count-tag">0</span></h2>
+          <select id="faceFilter" class="face-filter" aria-label="筛选面类型">
+            <option value="all">全部</option>
+            <option value="outer">仅可触外皮</option>
+            <option value="cavity">仅封闭孔壁</option>
+          </select>
+        </div>
+        <ul id="faceList" class="face-list"></ul>
+      </section>
+    </aside>
+  </main>
+
+  <footer class="footer">
+    <span>引擎：原生 TypedArray 占用网格 + 线性六面扫描 + 泛洪可达性（<code>src/core/native.js</code>）</span>
+    <span>对照：逐面核查 Set 参照版（<code>src/core/reference.js</code>）· <code>npm test</code> / <code>npm run bench</code> / <code>npm run verify</code></span>
+  </footer>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,22 @@
+{
+  "name": "skin-measurer",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "可反复拼装试块的表皮测量器：体素并集去重、原生外露面计量、可达外皮/封闭孔壁分离、剖视图点选读面积",
+  "engines": {
+    "node": ">=20.10"
+  },
+  "bin": {
+    "skin-measure": "src/cli.js"
+  },
+  "scripts": {
+    "start": "node src/server/server.js",
+    "test": "node --test test/core.test.js test/section.test.js test/server.test.js test/benchmark.test.js",
+    "bench": "node scripts/bench.mjs",
+    "verify": "node scripts/verify-samples.mjs",
+    "ui:smoke": "node scripts/ui-dom-smoke.mjs",
+    "cli": "node src/cli.js"
+  },
+  "license": "MIT"
+}
