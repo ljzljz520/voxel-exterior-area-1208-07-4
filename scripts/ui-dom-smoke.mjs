@@ -49,6 +49,33 @@ window.__core = core;
 window.addEventListener('error', (e) => virtualErrors.push(`window.error: ${e.message}`));
 if (!window.CSS) window.CSS = { escape: (s) => String(s).replace(/(["\\])/g, '\\$1') };
 window.Element.prototype.scrollIntoView = function scrollIntoView() {};
+// jsdom 不提供 DOMPoint：补一个携带 x/y 并支持 matrixTransform 的最小实现，供圈选坐标变换使用。
+if (!window.DOMPoint) {
+  window.DOMPoint = class DOMPoint {
+    constructor(x = 0, y = 0, z = 0, w = 1) { this.x = x; this.y = y; this.z = z; this.w = w; }
+    matrixTransform(matrix) { return matrix.matrixTransform(this); }
+  };
+}
+// jsdom 不实现 SVG 几何接口：补一个把屏幕像素按 viewBox 线性映射的测试桩，
+// 使剖切面圈选（mousedown/mouseup -> DOMPoint 变换）能在无浏览器环境走到真实领取逻辑。
+window.SVGElement.prototype.getScreenCTM = function getScreenCTM() {
+  // jsdom 不做布局，getBoundingClientRect 全为 0：测试桩假定 300×300 的渲染盒，
+  // 与真实浏览器等比映射，使圈选像素能换算回 viewBox 模型坐标。
+  const box = { left: 0, top: 0, width: 300, height: 300 };
+  const attr = this.getAttribute('viewBox') ?? '0 0 1 1';
+  const [vx, vy, vw, vh] = attr.split(/\s+/).map(Number);
+  const sx = vw / box.width;
+  const sy = vh / box.height;
+  return {
+    inverse() {
+      return {
+        matrixTransform(pt) {
+          return new window.DOMPoint(vx + pt.x * sx, vy + pt.y * sy);
+        },
+      };
+    },
+  };
+};
 try {
   Object.defineProperty(window.document, 'readyState', { value: 'complete', configurable: true });
 } catch {
@@ -57,7 +84,7 @@ try {
 
 const transformed = appSource.replace(
   /import\s*\{[\s\S]*?\}\s*from\s*'\/core\/index\.js';/,
-  'const { SAMPLES, measureSkin, sectionModel, sectionFaceRefs, pickSection, scaleBlocks, expectedAtScale } = window.__core;',
+  'const { SAMPLES, measureSkin, sectionModel, sectionFaceRefs, pickSection, scaleBlocks, expectedAtScale, createDefectStore, sectionWindow } = window.__core;',
 );
 if (transformed === appSource) throw new Error('未能替换 app.js 的核心导入语句');
 
@@ -192,6 +219,61 @@ check('追加 tunnel-3 后读数为并集结果且面清单可渲染', () => {
   click(doc.querySelector('#sampleList button[data-action="append"][data-id="tunnel-3"]'));
   assert.ok(Number($('totalFaces').textContent) > 0);
   assert.ok(doc.querySelectorAll('#sectionSvg .seg-vis, #sectionSvg .cap-dot').length > 0);
+  assert.equal(virtualErrors.length, 0, `页面错误: ${virtualErrors.join('; ')}`);
+});
+
+console.log('[ui-smoke] 缺陷证据：冻结版次 → 登记裂口 → 两个入口领取 → 清退缓存');
+check('缺陷卡片与空登记表渲染', () => {
+  assert.ok($('crackRegistry') !== null);
+  assert.match($('crackRegistry').textContent, /尚未登记裂口/);
+  assert.equal($('defectCountTag').textContent, '0 登记 / 0 签单');
+});
+check('把当前拼装冻结为版次 v1', () => {
+  $('defectVersionId').value = 'v1';
+  click($('defectVersionBtn'));
+  assert.equal(doc.querySelectorAll('#defectVersionList .version-chip').length, 1);
+  assert.match($('defectStatus').textContent, /已冻结版次 v1/);
+});
+check('登记当前视图窗口为裂口（shell-3 剖面存在真实裂面）', () => {
+  click($('defectRegisterBtn'));
+  const items = doc.querySelectorAll('#crackRegistry .crack-item');
+  assert.equal(items.length, 1);
+  const faceCount = Number(items[0].querySelector('.face-tag').textContent.match(/\d+/)[0]);
+  const seamCount = Number(items[0].querySelector('.seam-tag').textContent.match(/\d+/)[0]);
+  assert.ok(faceCount > 0, '至少一个真实裂面');
+  assert.ok(seamCount > 0, '内部拼缝作为参照单独列出');
+  assert.match($('defectStatus').textContent, /已登记/);
+});
+check('从登记表直接领取，生成签单且零拼缝泄漏', () => {
+  const crackId = doc.querySelector('#crackRegistry .crack-item').dataset.crackId;
+  click(doc.querySelector(`button[data-claim-registry="${crackId}"]`));
+  const tickets = doc.querySelectorAll('#ticketRegistry .ticket-item');
+  assert.equal(tickets.length, 1);
+  assert.match(tickets[0].textContent, /登记表入口/);
+  assert.match(tickets[0].textContent, /零拼缝泄漏/);
+  assert.match($('defectCountTag').textContent, /1 登记 \/ 1 签单/);
+});
+check('进入切面圈选模式并通过 mouseup 领取第二张签单', () => {
+  const crackId = doc.querySelector('#crackRegistry .crack-item').dataset.crackId;
+  click(doc.querySelector(`button[data-claim-section="${crackId}"]`));
+  assert.match($('defectStatus').textContent, /圈选模式/);
+  const svg = $('sectionSvg');
+  // 渲染盒按 300×300 等比映射 viewBox（约 [-0.9,6.9]）；90..210px 落在模型中央实体区，
+  // 保证圈选窗口框住真实裂面而不是空白边环。
+  const mk = (x, y) => new window.MouseEvent('mouseup', { bubbles: true, cancelable: true, clientX: x, clientY: y });
+  svg.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true, cancelable: true, clientX: 90, clientY: 90 }));
+  svg.dispatchEvent(mk(210, 210));
+  const tickets = doc.querySelectorAll('#ticketRegistry .ticket-item');
+  assert.equal(tickets.length, 2);
+  assert.match(tickets[1].textContent, /切面圈选入口/);
+  assert.match(tickets[1].textContent, /零拼缝泄漏/);
+});
+check('清退缓存后状态提示紧凑驻留可复算', () => {
+  click($('defectClearCacheBtn'));
+  assert.match($('defectStatus').textContent, /已清退提取缓存/);
+  assert.equal(doc.querySelectorAll('#ticketRegistry .ticket-item').length, 2, '签单不丢');
+});
+check('缺陷流程无页面错误', () => {
   assert.equal(virtualErrors.length, 0, `页面错误: ${virtualErrors.join('; ')}`);
 });
 

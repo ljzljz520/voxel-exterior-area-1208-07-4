@@ -152,6 +152,29 @@
         </div>
         <ul id="faceList" class="face-list"></ul>
       </section>
+
+      <section class="card defect-card" aria-label="缺陷证据领取">
+        <div class="card-head">
+          <h2>缺陷证据 <span id="defectCountTag" class="count-tag">0 登记 / 0 签单</span></h2>
+          <button type="button" id="defectClearCacheBtn" class="btn btn-mini" title="清退提取缓存，签单紧凑驻留仍可复算回看">清退缓存</button>
+        </div>
+        <p class="hint">检验员登记裂口后，评阅者可从登记表直接领取，或在剖切面圈选同一裂口领取局部证物。内部拼缝只作参照，不会进入签单。</p>
+
+        <div class="defect-version-row">
+          <input type="text" id="defectVersionId" class="defect-input" value="v1" aria-label="坐标版次号" />
+          <button type="button" id="defectVersionBtn" class="btn btn-mini btn-primary">把当前拼装冻结为版次</button>
+        </div>
+        <div id="defectVersionList" class="defect-version-list" aria-live="polite"></div>
+
+        <div class="defect-register-row">
+          <input type="text" id="defectNote" class="defect-input" placeholder="裂口备注（可选）" aria-label="裂口备注" />
+          <button type="button" id="defectRegisterBtn" class="btn btn-mini">登记当前视图窗口为裂口</button>
+        </div>
+
+        <ul id="crackRegistry" class="crack-registry"></ul>
+        <ul id="ticketRegistry" class="ticket-registry"></ul>
+        <div id="defectStatus" class="defect-status" aria-live="polite"></div>
+      </section>
     </aside>
   </main>
 

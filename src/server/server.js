@@ -14,7 +14,10 @@ import { dirname, join, normalize, resolve, extname, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { performance } from 'node:perf_hooks';
 import { readFileSync } from 'node:fs';
-import { SAMPLES, measureSkin, sectionModel, countSkin, buildCount8mAssembly } from '../core/index.js';
+import { SAMPLES, measureSkin, sectionModel, countSkin, buildCount8mAssembly, createDefectStore } from '../core/index.js';
+
+// 单个服务进程内的缺陷台账（零依赖内存态；重启即清空，签单逻辑本身在核心层可测）。
+const defectStore = createDefectStore();
 
 const here = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(here, '../..');
@@ -136,6 +139,80 @@ export function createRequestHandler() {
         return;
       }
 
+      // ---------------- 缺陷证据登记与领取 ----------------
+
+      if (req.method === 'POST' && pathname === '/api/defects/versions') {
+        const body = await readBody(req);
+        if (!Array.isArray(body.blocks)) throw new Error('请求体需要 blocks 数组');
+        const version = defectStore.addVersion({
+          versionId: body.versionId,
+          blocks: body.blocks,
+          note: body.note ?? '',
+        });
+        sendJson(res, 200, { ok: true, version: { versionId: version.versionId, note: version.note, blockCount: version.blocks.length } });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/defects/versions') {
+        sendJson(res, 200, { ok: true, versions: defectStore.listVersions() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/defects/register') {
+        const body = await readBody(req);
+        const crack = defectStore.registerCrack({
+          versionId: body.versionId,
+          window: body.window,
+          axis: body.axis,
+          layer: body.layer,
+          note: body.note ?? '',
+          inspector: body.inspector ?? '检验员',
+        });
+        sendJson(res, 200, { ok: true, crack });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/defects/cracks') {
+        sendJson(res, 200, { ok: true, cracks: defectStore.listCracks() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/defects/claim/registry') {
+        const body = await readBody(req);
+        const ticket = defectStore.claimFromRegistry({ crackId: body.crackId, reviewer: body.reviewer ?? '评阅者' });
+        sendJson(res, 200, { ok: true, ticket });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/defects/claim/section') {
+        const body = await readBody(req);
+        const ticket = defectStore.claimFromSection({
+          crackId: body.crackId,
+          reviewer: body.reviewer ?? '评阅者',
+          section: body.section,
+        });
+        sendJson(res, 200, { ok: true, ticket });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/defects/tickets') {
+        sendJson(res, 200, { ok: true, tickets: defectStore.listTickets() });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/defects/compare') {
+        const body = await readBody(req);
+        const comparison = defectStore.compareTickets(body.ticketIdA, body.ticketIdB);
+        sendJson(res, 200, { ok: true, comparison });
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/defects/clear-caches') {
+        const result = defectStore.clearCaches();
+        sendJson(res, 200, { ok: true, ...result, residentBytes: defectStore.residentBytes() });
+        return;
+      }
+
       if (req.method === 'GET' && pathname === '/api/bench') {
         const blocks = buildCount8mAssembly();
         countSkin(blocks);
@@ -194,6 +271,7 @@ if (isMain) {
       const addr = server.address();
       console.log(`表皮测量器已启动: http://${host}:${addr.port}/`);
       console.log('API: GET /api/samples · POST /api/measure · POST /api/section · GET /api/bench');
+      console.log('缺陷证据: /api/defects/versions · /register · /cracks · /claim/registry · /claim/section · /tickets · /compare · /clear-caches');
     })
     .catch((err) => {
       console.error('启动失败:', err);

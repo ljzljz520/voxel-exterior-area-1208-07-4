@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { createRequestHandler } from '../src/server/server.js';
 import { SAMPLES } from '../src/core/samples.js';
+import { buildEvidenceSiteBlocks, evidenceCrackWindow, evidenceSectionPick } from '../src/core/benchwork.js';
 
 function startEphemeral() {
   const server = http.createServer(createRequestHandler());
@@ -80,4 +81,64 @@ test('服务器：/api/bench 返回 800 万坐标清点结果且通过门限', a
   assert.ok(bench.body.counts.summedCells >= 8_000_000);
   assert.ok(bench.body.countMs < 1800, `API bench ${bench.body.countMs}ms`);
   assert.equal(bench.body.pass, true);
+});
+
+test('服务器：缺陷证据版次/登记/双入口领取/核对/清退全链路', async () => {
+  const { server, port } = await startEphemeral();
+  after(() => new Promise((resolve) => server.close(resolve)));
+  const blocks = buildEvidenceSiteBlocks(21);
+  const window = evidenceCrackWindow(21);
+
+  const version = await postJson(port, '/api/defects/versions', { versionId: 'api-v1', blocks, note: '接口版次' });
+  assert.equal(version.status, 200);
+  assert.equal(version.body.version.blockCount, blocks.length);
+
+  const versions = await getJson(port, '/api/defects/versions');
+  assert.ok(versions.body.versions.some((v) => v.versionId === 'api-v1'));
+
+  const reg = await postJson(port, '/api/defects/register', {
+    versionId: 'api-v1', window, axis: 'y', layer: 32, note: '接口裂口', inspector: '检验员甲',
+  });
+  assert.equal(reg.status, 200);
+  assert.equal(reg.body.crack.registeredFaceIds.length, 128);
+  assert.ok(reg.body.crack.seamReferenceIds.length > 0);
+  const crackId = reg.body.crack.crackId;
+
+  const cracks = await getJson(port, '/api/defects/cracks');
+  assert.ok(cracks.body.cracks.some((c) => c.crackId === crackId));
+
+  const claimA = await postJson(port, '/api/defects/claim/registry', { crackId, reviewer: '评阅甲' });
+  assert.equal(claimA.status, 200);
+  assert.equal(claimA.body.ticket.entry, 'registry');
+  assert.equal(claimA.body.ticket.faceCount, 128);
+  assert.equal(claimA.body.ticket.seamLeakCount, 0);
+
+  const claimB = await postJson(port, '/api/defects/claim/section', {
+    crackId, reviewer: '评阅乙', section: evidenceSectionPick(21),
+  });
+  assert.equal(claimB.status, 200);
+  assert.equal(claimB.body.ticket.entry, 'section');
+  assert.deepEqual([...claimB.body.ticket.faceIds].sort(), [...claimA.body.ticket.faceIds].sort());
+
+  const cmp = await postJson(port, '/api/defects/compare', {
+    ticketIdA: claimA.body.ticket.ticketId,
+    ticketIdB: claimB.body.ticket.ticketId,
+  });
+  assert.equal(cmp.body.comparison.sameFaces, true);
+  assert.equal(cmp.body.comparison.withinVoxel, true);
+  assert.equal(cmp.body.comparison.seamFree, true);
+
+  const tickets = await getJson(port, '/api/defects/tickets');
+  assert.equal(tickets.body.tickets.length, 2);
+
+  const cleared = await postJson(port, '/api/defects/clear-caches', {});
+  assert.equal(cleared.status, 200);
+  assert.ok(cleared.body.residentBytes < 24 * 1024 * 1024);
+
+  // 拼缝-only 窗口登记被拒（400）。
+  const bad = await postJson(port, '/api/defects/register', {
+    versionId: 'api-v1',
+    window: { x0: 32, y0: 0, z0: 0, x1: 33, y1: 4, z1: 4 },
+  });
+  assert.equal(bad.status, 400);
 });

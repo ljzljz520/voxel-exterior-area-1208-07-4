@@ -9,6 +9,8 @@ import {
   pickSection,
   scaleBlocks,
   expectedAtScale,
+  createDefectStore,
+  sectionWindow,
 } from '/core/index.js';
 
 const STORAGE_KEY = 'skin-measurer-v1';
@@ -49,6 +51,16 @@ const els = {
   blockCount: $('blockCount'),
   measureMs: $('measureMs'),
   saveState: $('saveState'),
+  defectVersionId: $('defectVersionId'),
+  defectVersionBtn: $('defectVersionBtn'),
+  defectVersionList: $('defectVersionList'),
+  defectNote: $('defectNote'),
+  defectRegisterBtn: $('defectRegisterBtn'),
+  defectClearCacheBtn: $('defectClearCacheBtn'),
+  crackRegistry: $('crackRegistry'),
+  ticketRegistry: $('ticketRegistry'),
+  defectStatus: $('defectStatus'),
+  defectCountTag: $('defectCountTag'),
 };
 
 let uidSeq = 0;
@@ -70,6 +82,15 @@ const state = {
 let lastResult = null;
 let currentModel = null;
 let saveTimer = null;
+
+// 缺陷证据台账与圈选状态（核心逻辑与 CLI/HTTP/测试完全同源）。
+const defectStore = createDefectStore();
+const defectState = {
+  activeCrackId: null,
+  pickMode: false,
+  pickStart: null,
+  reviewerSeq: 0,
+};
 
 function kindLabel(kind) {
   return kind === 'outer' ? '可触外皮' : '封闭孔壁';
@@ -398,6 +419,211 @@ function selectFace(faceId) {
   }
 }
 
+// ---------------- 缺陷证据领取 ----------------
+
+function setDefectStatus(message, kind = '') {
+  els.defectStatus.textContent = message;
+  els.defectStatus.className = `defect-status${kind ? ` is-${kind}` : ''}`;
+}
+
+function currentBlocksSnapshot() {
+  return state.blocks.map((b) => ({ x: b.x, y: b.y, z: b.z, sx: b.sx, sy: b.sy, sz: b.sz, id: b.id, label: b.label }));
+}
+
+// 以当前剖切视图为基准，取一个把可见实格包在内的登记窗口（沿剖切轴取整层厚）。
+function viewRegisterWindow() {
+  if (!currentModel) throw new Error('当前没有剖视模型');
+  const m = currentModel;
+  const span = (lo, hi) => [lo, hi + 1];
+  const [u0, u1] = span(m.uMin, m.uMax - 1);
+  const [v0, v1] = span(m.vMin, m.vMax - 1);
+  const win = { x0: 0, y0: 0, z0: 0, x1: 0, y1: 0, z1: 0 };
+  if (m.axis === 'x') {
+    win.x0 = m.layer; win.x1 = m.layer + 1; win.y0 = u0; win.y1 = u1; win.z0 = v0; win.z1 = v1;
+  } else if (m.axis === 'y') {
+    win.y0 = m.layer; win.y1 = m.layer + 1; win.x0 = u0; win.x1 = u1; win.z0 = v0; win.z1 = v1;
+  } else {
+    win.z0 = m.layer; win.z1 = m.layer + 1; win.x0 = u0; win.x1 = u1; win.y0 = v0; win.y1 = v1;
+  }
+  return win;
+}
+
+function renderDefectVersions() {
+  const versions = defectStore.listVersions();
+  els.defectVersionList.innerHTML = versions
+    .map((v) => `<span class="version-chip">${escapeAttr(v.versionId)} · ${v.blockCount} 块</span>`)
+    .join('');
+}
+
+function renderCrackRegistry() {
+  const cracks = defectStore.listCracks();
+  const tickets = defectStore.listTickets();
+  els.defectCountTag.textContent = `${cracks.length} 登记 / ${tickets.length} 签单`;
+  if (cracks.length === 0) {
+    els.crackRegistry.innerHTML = `<li class="face-list-empty">尚未登记裂口：冻结版次后在剖视视图登记。</li>`;
+    return;
+  }
+  els.crackRegistry.innerHTML = cracks.map((c) => {
+    const mine = tickets.filter((t) => t.crackId === c.crackId);
+    const active = c.crackId === defectState.activeCrackId ? ' is-active' : '';
+    const w = c.window;
+    return `
+      <li class="crack-item${active}" data-crack-id="${escapeAttr(c.crackId)}">
+        <div class="crack-head">
+          <span class="crack-id">${escapeAttr(c.crackId)}</span>
+          <span class="version-chip">${escapeAttr(c.versionId)}</span>
+        </div>
+        <div class="crack-meta">窗口 x[${w.min[0]},${w.max[0]}) y[${w.min[1]},${w.max[1]}) z[${w.min[2]},${w.max[2]})</div>
+        <div class="crack-meta">
+          <span class="face-tag">${c.registeredFaceIds.length} 真实裂面</span>
+          <span class="seam-tag">${c.seamReferenceIds.length} 内部拼缝参照</span>
+        </div>
+        ${c.note ? `<div class="crack-meta">备注：${escapeAttr(c.note)}</div>` : ''}
+        <div class="crack-ops">
+          <button type="button" class="btn btn-mini btn-primary" data-claim-registry="${escapeAttr(c.crackId)}">登记表领取</button>
+          <button type="button" class="btn btn-mini" data-claim-section="${escapeAttr(c.crackId)}">进入切面圈选</button>
+        </div>
+        ${mine.length ? `<div class="crack-meta">已领 ${mine.length} 单：${mine.map((t) => escapeAttr(t.evidenceNo)).join('、')}</div>` : ''}
+      </li>`;
+  }).join('');
+}
+
+function renderTicketRegistry() {
+  const tickets = defectStore.listTickets();
+  if (tickets.length === 0) {
+    els.ticketRegistry.innerHTML = '';
+    return;
+  }
+  els.ticketRegistry.innerHTML = tickets.map((t) => `
+    <li class="ticket-item entry-${escapeAttr(t.entry)}">
+      <div class="ticket-head">
+        <span>${escapeAttr(t.evidenceNo)}</span>
+        <span class="ticket-ok">${t.seamLeakCount === 0 ? '零拼缝泄漏' : '有泄漏'}</span>
+      </div>
+      <div class="ticket-meta">${t.entry === 'registry' ? '登记表入口' : '切面圈选入口'} · ${escapeAttr(t.reviewer)} · 版次 ${escapeAttr(t.versionId)}</div>
+      <div class="ticket-meta">${t.faceCount} 面元 · 来源试块 [${t.sourceIndices.join(',')}]</div>
+    </li>`).join('');
+}
+
+function renderDefects() {
+  renderDefectVersions();
+  renderCrackRegistry();
+  renderTicketRegistry();
+}
+
+function nextReviewer() {
+  defectState.reviewerSeq += 1;
+  return `评阅${['甲', '乙', '丙', '丁'][defectState.reviewerSeq % 4]}`;
+}
+
+function bindDefectEvents() {
+  els.defectVersionBtn.addEventListener('click', () => {
+    try {
+      const versionId = els.defectVersionId.value.trim();
+      if (!versionId) throw new Error('版次号不能为空');
+      if (state.blocks.length === 0) throw new Error('当前拼装序列为空');
+      defectStore.addVersion({ versionId, blocks: currentBlocksSnapshot(), note: '前端冻结' });
+      renderDefectVersions();
+      setDefectStatus(`已冻结版次 ${versionId}（${state.blocks.length} 块试块，几何已快照）`, 'ok');
+    } catch (err) {
+      setDefectStatus(err.message, 'error');
+    }
+  });
+
+  els.defectRegisterBtn.addEventListener('click', () => {
+    try {
+      const versionId = els.defectVersionId.value.trim();
+      defectStore.getVersion(versionId); // 不存在会抛错
+      const crack = defectStore.registerCrack({
+        versionId,
+        window: viewRegisterWindow(),
+        axis: currentModel.axis,
+        layer: currentModel.layer,
+        note: els.defectNote.value.trim(),
+      });
+      defectState.activeCrackId = crack.crackId;
+      renderDefects();
+      setDefectStatus(`裂口 ${crack.crackId} 已登记：${crack.registeredFaceIds.length} 真实裂面，${crack.seamReferenceIds.length} 拼缝仅作参照`, 'ok');
+    } catch (err) {
+      setDefectStatus(err.message, 'error');
+    }
+  });
+
+  els.crackRegistry.addEventListener('click', (e) => {
+    const regBtn = e.target.closest('button[data-claim-registry]');
+    const secBtn = e.target.closest('button[data-claim-section]');
+    if (regBtn) {
+      try {
+        const ticket = defectStore.claimFromRegistry({ crackId: regBtn.dataset.claimRegistry, reviewer: nextReviewer() });
+        defectState.activeCrackId = ticket.crackId;
+        renderDefects();
+        setDefectStatus(`登记表领取成功：${ticket.evidenceNo}，${ticket.faceCount} 面元，零拼缝泄漏`, 'ok');
+      } catch (err) {
+        setDefectStatus(err.message, 'error');
+      }
+    } else if (secBtn) {
+      defectState.activeCrackId = secBtn.dataset.claimSection;
+      defectState.pickMode = true;
+      defectState.pickStart = null;
+      renderCrackRegistry();
+      setDefectStatus('圈选模式：在剖切面按住鼠标拖出覆盖同一裂口的矩形，松开即领取');
+    }
+  });
+
+  els.defectClearCacheBtn.addEventListener('click', () => {
+    const result = defectStore.clearCaches();
+    renderDefects();
+    setDefectStatus(`已清退提取缓存（释放 ${(result.freedBytes / 1024).toFixed(1)} KiB），签单仍可按冻结版次复算回看`, 'ok');
+  });
+
+  // 切面圈选：在 SVG 上拖矩形，松开后映射成三维窗口并走切面领取入口。
+  els.sectionSvg.addEventListener('mousedown', (e) => {
+    if (!defectState.pickMode || !currentModel) return;
+    const pt = toSvgPoint(e);
+    if (!pt) return;
+    defectState.pickStart = pt;
+    e.preventDefault();
+  });
+
+  els.sectionSvg.addEventListener('mouseup', (e) => {
+    if (!defectState.pickMode || !defectState.pickStart || !currentModel) return;
+    const end = toSvgPoint(e);
+    defectState.pickMode = false;
+    if (!end) return;
+    try {
+      const m = currentModel;
+      const toU = (p) => Math.round(p.x);
+      const toV = (p) => Math.round(m.vMax + SVG_MARGIN - p.y);
+      const section = {
+        axis: m.axis,
+        layer: m.layer,
+        u0: Math.min(toU(defectState.pickStart), toU(end)),
+        u1: Math.max(toU(defectState.pickStart), toU(end)),
+        v0: Math.min(toV(defectState.pickStart), toV(end)),
+        v1: Math.max(toV(defectState.pickStart), toV(end)),
+      };
+      if (section.u1 < section.u0 || section.v1 < section.v0) throw new Error('圈选矩形无效');
+      const ticket = defectStore.claimFromSection({
+        crackId: defectState.activeCrackId,
+        reviewer: nextReviewer(),
+        section,
+      });
+      renderDefects();
+      setDefectStatus(`切面圈选领取成功：${ticket.evidenceNo}，${ticket.faceCount} 面元，与登记裂口同源`, 'ok');
+    } catch (err) {
+      setDefectStatus(err.message, 'error');
+    } finally {
+      defectState.pickStart = null;
+    }
+  });
+}
+
+function toSvgPoint(e) {
+  const ctm = els.sectionSvg.getScreenCTM?.();
+  if (!ctm || typeof DOMPoint === 'undefined') return null;
+  return new DOMPoint(e.clientX, e.clientY).matrixTransform(ctm.inverse());
+}
+
 // ---------------- 总渲染 ----------------
 
 function renderAll() {
@@ -606,7 +832,9 @@ function init() {
   els.scalePicker.querySelectorAll('.seg-btn').forEach((b) => b.classList.toggle('is-active', Number(b.dataset.scale) === state.scale));
   els.axisPicker.querySelectorAll('.seg-btn').forEach((b) => b.classList.toggle('is-active', b.dataset.axis === state.axis));
   bindEvents();
+  bindDefectEvents();
   renderAll();
+  renderDefects();
   runSampleChecks();
 }
 

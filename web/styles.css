@@ -279,6 +279,38 @@ code { font-family: var(--mono); font-size: 0.86em; background: #f1f5f9; padding
 .face-area { font-family: var(--mono); font-weight: 700; font-size: 12px; color: var(--ink); }
 .face-list-empty { padding: 14px; text-align: center; color: var(--ink-faint); font-size: 12.5px; }
 
+/* ---------- 缺陷证据 ---------- */
+.defect-card { border-left: 3px solid var(--select); }
+.defect-input {
+  flex: 1; min-width: 0; font-size: 12px; padding: 6px 8px;
+  border: 1px solid var(--line-strong); border-radius: 7px; background: #fff; font-family: var(--mono);
+}
+.defect-version-row, .defect-register-row { display: flex; gap: 8px; margin: 8px 0; }
+.defect-version-list { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.version-chip {
+  font-family: var(--mono); font-size: 11px; padding: 3px 9px; border-radius: 999px;
+  background: #e0f2fe; color: #075985; border: 1px solid #bae6fd;
+}
+.crack-registry, .ticket-registry { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 260px; overflow-y: auto; }
+.crack-item, .ticket-item {
+  border: 1px solid var(--line); border-radius: 8px; padding: 8px 9px; background: #fff; font-size: 12px;
+}
+.crack-item.is-active { border-color: var(--select); box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.12); }
+.crack-head { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+.crack-id { font-family: var(--mono); font-weight: 700; color: #1e3a8a; }
+.crack-meta { color: var(--ink-soft); font-family: var(--mono); font-size: 11px; margin: 3px 0; word-break: break-all; }
+.crack-ops { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.seam-tag { display: inline-block; font-size: 10.5px; padding: 1px 7px; border-radius: 999px; background: #fef3c7; color: #92400e; border: 1px solid #fde68a; }
+.face-tag { display: inline-block; font-size: 10.5px; padding: 1px 7px; border-radius: 999px; background: #d1fae5; color: #065f46; border: 1px solid #a7f3d0; }
+.ticket-item { border-left: 3px solid var(--outer); }
+.ticket-item.entry-section { border-left-color: var(--select); }
+.ticket-head { display: flex; justify-content: space-between; gap: 6px; font-weight: 700; }
+.ticket-meta { font-family: var(--mono); font-size: 11px; color: var(--ink-soft); margin-top: 2px; }
+.ticket-ok { color: var(--outer); font-weight: 700; }
+.defect-status { margin-top: 8px; font-size: 11.5px; color: var(--ink-soft); min-height: 16px; }
+.defect-status.is-error { color: var(--danger); }
+.defect-status.is-ok { color: var(--accent); }
+
 /* ---------- 页脚 ---------- */
 .footer {
   max-width: 1760px; margin: 0 auto; padding: 6px 20px 22px;

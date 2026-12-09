@@ -4,7 +4,7 @@
 //   node src/cli.js measure <sampleId> [--scale k] [--cell-size s] [--json]
 //   node src/cli.js bench
 
-import { SAMPLES, measureSkin, scaleBlocks } from './core/index.js';
+import { SAMPLES, measureSkin, scaleBlocks, createDefectStore, extractCrackFacesNative } from './core/index.js';
 import { spawn } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -62,12 +62,30 @@ if (command === 'samples') {
 } else if (command === 'bench') {
   const child = spawn(process.execPath, [join(here, '..', 'scripts', 'bench.mjs')], { stdio: 'inherit' });
   child.on('exit', (code) => process.exit(code ?? 0));
+} else if (command === 'evidence') {
+  // 缺陷证据领取演示：在一个内置 64³ 证物位上走完整登记/双入口领取/核对流程。
+  const { buildEvidenceSiteBlocks, evidenceCrackWindow, evidenceSectionPick, EVIDENCE_CRACK_FACE_COUNT } =
+    await import('./core/benchwork.js');
+  const blocks = buildEvidenceSiteBlocks(0);
+  const store = createDefectStore();
+  store.addVersion({ versionId: 'v1', blocks, note: 'CLI 内置证物位' });
+  const crack = store.registerCrack({ versionId: 'v1', window: evidenceCrackWindow(0), axis: 'y', layer: 32, note: '中央裂口' });
+  console.log(`登记裂口 ${crack.crackId}：${crack.registeredFaceIds.length} 个真实裂面，${crack.seamReferenceIds.length} 条内部拼缝仅作参照`);
+  const t1 = store.claimFromRegistry({ crackId: crack.crackId, reviewer: '评阅甲' });
+  const t2 = store.claimFromSection({ crackId: crack.crackId, reviewer: '评阅乙', section: evidenceSectionPick(0) });
+  console.log(`登记表入口签单 ${t1.evidenceNo}：${t1.faceCount} 面元，拼缝泄漏 ${t1.seamLeakCount}`);
+  console.log(`切面圈选签单 ${t2.evidenceNo}：${t2.faceCount} 面元，拼缝泄漏 ${t2.seamLeakCount}`);
+  const cmp = store.compareTickets(t1.ticketId, t2.ticketId);
+  console.log(`同号证物核对：同裂口=${cmp.sameCrack} 一素内=${cmp.withinVoxel} 面集合相等=${cmp.sameFaces} 无拼缝=${cmp.seamFree}`);
+  const probe = extractCrackFacesNative(blocks, evidenceCrackWindow(0));
+  console.log(`原生裂面提取复核：${probe.faceIds.length} 面（期望 ${EVIDENCE_CRACK_FACE_COUNT}），拼缝 ${probe.seams.length} 条未混入`);
 } else {
   console.log([
     '表皮测量器 CLI',
     '  node src/cli.js samples',
     '  node src/cli.js measure <sampleId> [--scale 1..4] [--cell-size 1] [--json]',
     '  node src/cli.js bench',
+    '  node src/cli.js evidence  （缺陷证据登记/双入口领取/同号核对演示）',
     '',
     `小样: ${SAMPLES.map((s) => s.id).join(', ')}`,
   ].join('\n'));

@@ -12,8 +12,9 @@
   },
   "scripts": {
     "start": "node src/server/server.js",
-    "test": "node --test test/core.test.js test/section.test.js test/server.test.js test/benchmark.test.js",
+    "test": "node --test test/core.test.js test/section.test.js test/evidence.test.js test/evidence-bench.test.js test/server.test.js test/benchmark.test.js",
     "bench": "node scripts/bench.mjs",
+    "bench:evidence": "node scripts/bench-evidence.mjs",
     "verify": "node scripts/verify-samples.mjs",
     "ui:smoke": "node scripts/ui-dom-smoke.mjs",
     "cli": "node src/cli.js"
